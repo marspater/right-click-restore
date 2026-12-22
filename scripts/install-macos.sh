@@ -26,6 +26,19 @@ done <<<"$(security find-identity -v -p codesigning |
   sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "\(Apple Development: .*\)"$/\1 \2/p')"
 
 if [[ -z "$TEAM" ]]; then
+  # A certificate without a trusted chain is listed, but left out of `-v`.
+  if ! security find-identity -v -p codesigning | grep -q '"Apple Development: ' &&
+    security find-identity -p codesigning | grep '"Apple Development: ' |
+      grep -qvE 'CERT_EXPIRED|CERT_REVOKED'; then
+    cat >&2 <<EOF
+Your "Apple Development" certificate exists, but macOS does not treat it as valid (usually CSSMERR_TP_NOT_TRUSTED).
+Usually the Apple WWDR G3 intermediate certificate is missing. Do not create a new certificate. Instead:
+  1. Download https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
+  2. Add it to your keychain: security add-certificates ~/Downloads/AppleWWDRCAG3.cer
+  3. Run this again: bash scripts/install-macos.sh
+EOF
+    exit 1
+  fi
   cat >&2 <<EOF
 No usable "Apple Development" signing identity${DEVELOPMENT_TEAM:+ for team $DEVELOPMENT_TEAM} found.
 One-time setup (a free Apple Account is enough):

@@ -51,11 +51,6 @@ xcodebuild \
 APP_PATH="$BUILD_DIR/$APP_NAME.app"
 APPEX_PATH="$APP_PATH/Contents/PlugIns/$APP_NAME Extension.appex"
 
-mkdir -p "$APP_PATH/Contents/PlugIns"
-if [[ -d "$BUILD_DIR/$APP_NAME Extension.appex" ]] && [[ ! -d "$APPEX_PATH" ]]; then
-  cp -R "$BUILD_DIR/$APP_NAME Extension.appex" "$APP_PATH/Contents/PlugIns/"
-fi
-
 if [[ ! -d "$APP_PATH" ]]; then
   echo "Build failed: $APP_PATH was not produced." >&2
   exit 1

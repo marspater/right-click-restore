@@ -186,7 +186,7 @@ async function runInstall(
   };
   await tool(
     join(bin, 'security'),
-    `if [[ "$1" == find-identity ]]; then printf '%s\\n' "$IDENTITIES"; else
+    `if [[ "$1 $2" == "find-identity -v" ]]; then printf '%s\\n' "$IDENTITIES"; elif [[ "$1" == find-identity ]]; then printf '%s\\n' "\${ALL_IDENTITIES:-}"; else
 printf 'SHA-1 hash: ${FAKE_HASH}\\n-----BEGIN CERTIFICATE-----\\nx\\n-----END CERTIFICATE-----\\n'; fi`,
   );
   await tool(
@@ -207,8 +207,10 @@ printf 'SHA-1 hash: ${FAKE_HASH}\\n-----BEGIN CERTIFICATE-----\\nx\\n-----END CE
   const script = await Bun.file('scripts/install-macos.sh').text();
   await Bun.write(
     join(root, 'scripts/install-macos.sh'),
-    // Matches the line 'LSREGISTER=/System/.../lsregister', not '"$LSREGISTER" -u'.
-    script.replace(/^LSREGISTER=.*$/m, 'LSREGISTER=lsregister'),
+    script.replace(
+      'LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',
+      'LSREGISTER=lsregister',
+    ),
   );
   try {
     const proc = Bun.spawn(['bash', join(root, 'scripts/install-macos.sh')], {
@@ -257,6 +259,45 @@ test('install without a usable identity explains the setup and builds nothing', 
     expect(stdout).not.toContain('build ');
     return expect(installed).toBe(false);
   });
+});
+
+test('install with an untrusted certificate points at the WWDR intermediate', async () => {
+  const { code, stdout, stderr, installed } = await runInstall(
+    '     0 valid identities found',
+    {
+      ALL_IDENTITIES: `  1) ${FAKE_HASH} "Apple Development: a@example.com (PERSON1234)" (CSSMERR_TP_NOT_TRUSTED)`,
+    },
+  );
+  expect(code).not.toBe(0);
+  expect(stderr).toContain('AppleWWDRCAG3.cer');
+  expect(stderr).toContain('security add-certificates');
+  expect(stderr).not.toContain('Manage Certificates');
+  expect(stdout).not.toContain('build ');
+  expect(installed).toBe(false);
+});
+
+test('install with an expired certificate asks for a new one, not the intermediate', async () => {
+  const { code, stderr } = await runInstall('     0 valid identities found', {
+    ALL_IDENTITIES: `  1) ${FAKE_HASH} "Apple Development: a@example.com (PERSON1234)" (CSSMERR_TP_CERT_EXPIRED)`,
+  });
+  expect(code).not.toBe(0);
+  expect(stderr).toContain('Manage Certificates');
+  expect(stderr).not.toContain('AppleWWDRCAG3.cer');
+});
+
+// Xcode must embed the appex before it signs the app; copying it in afterwards
+// breaks the seal on every signed build.
+test('the project embeds the extension into PlugIns and build.sh never adds it', async () => {
+  const project = await Bun.file(
+    'SafariExtension/RightClickRestore/RightClickRestore.xcodeproj/project.pbxproj',
+  ).text();
+  const phases = project
+    .split('isa = PBXCopyFilesBuildPhase;')
+    .slice(1)
+    .map((phase) => phase.slice(0, phase.indexOf('};')));
+  expect(phases.length).toBeGreaterThan(0);
+  phases.map((phase) => expect(phase).toContain('dstSubfolderSpec = 13;'));
+  expect(await Bun.file('build.sh').text()).not.toContain('cp -R');
 });
 
 test('build cleanup targets only the build copy and honors development registration', async () => {

@@ -62,7 +62,7 @@ For a public release, distribute the signed and notarized `RightClickRestore.app
 
 ### Install on your own Mac (stays in Safari)
 
-Safari drops temporary extensions on quit and resets **Allow unsigned extensions** every time it quits. A build signed with an Apple Development certificate needs neither. A free Apple Account is enough; the paid Developer Program is not required.
+Safari drops temporary extensions on quit and resets **Allow unsigned extensions** every time it quits. A build signed with an Apple Development certificate needs neither. A free Apple Account can create the certificate without the paid Developer Program; that the extension then stays enabled across restarts is not yet proven. If the script reports the certificate as untrusted, add Apple's [WWDR G3 intermediate](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) with `security add-certificates <file>`.
 
 One time, create the certificate: Xcode → Settings → Accounts → add your Apple Account → select it → **Manage Certificates…** → **+** → **Apple Development**.
 

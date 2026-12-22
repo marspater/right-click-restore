@@ -391,7 +391,7 @@ test('bundled content script handles Force Unlock through its registered listene
   window.document.body.append(mosaic);
   const tree = mosaic.attachShadow({ mode: 'open' });
   tree.innerHTML =
-    '<div class="pswp__item" role="group"><div class="video-js" role="region"><video style="pointer-events: none"></video></div></div>';
+    '<div class="pswp" role="dialog"><div class="pswp__item" role="group"><div class="video-js" role="region"><video style="pointer-events: none"></video></div></div></div>';
   const wrapper = tree.querySelector('.video-js') as unknown as typeof cover;
   const film = tree.querySelector('video') as unknown as typeof video;
   Object.defineProperty(Object.getPrototypeOf(film), 'getBoundingClientRect', {
@@ -403,7 +403,7 @@ test('bundled content script handles Force Unlock through its registered listene
   hits = [mosaic as unknown as typeof cover];
   wrapper.addEventListener('contextmenu', (event) => event.preventDefault());
   wrapper.dispatchEvent(
-    new window.MouseEvent('mousedown', {
+    new window.MouseEvent('pointerdown', {
       bubbles: true,
       composed: true,
       button: 2,
@@ -412,6 +412,17 @@ test('bundled content script handles Force Unlock through its registered listene
     }),
   );
   expect(film.style.pointerEvents).toBe('auto');
+  // A modal above page media must stay clickable.
+  const modal = window.document.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  modal.innerHTML = '<p>Delete this file?</p>';
+  window.document.body.append(modal);
+  const question = modal.querySelector('p') as unknown as typeof cover;
+  hits = [question, modal as unknown as typeof cover, video];
+  question.dispatchEvent(
+    new window.MouseEvent('mousedown', { bubbles: true, button: 2 }),
+  );
+  expect(modal.style.pointerEvents).toBe('');
   const filmEvent = new window.MouseEvent('contextmenu', {
     bubbles: true,
     composed: true,

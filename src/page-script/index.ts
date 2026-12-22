@@ -1,6 +1,6 @@
 import {
   ALL_INTERACTIVE_SELECTORS,
-  INTERACTIVE_ELEMENTS,
+  CONTROL_ELEMENTS,
 } from '../shared/constants';
 import { getSecureRandomString } from '../shared/crypto';
 import {
@@ -8,6 +8,7 @@ import {
   safeAddClass,
   safeApply,
   safeClosest,
+  safeContains,
   safeElementsFromPoint,
   safeGetParentElement,
   safeGetShadowRoot,
@@ -681,7 +682,7 @@ if (typeof window !== 'undefined') {
         if (
           path.some(
             (node) =>
-              isElementNode(node) && safeMatches(node, INTERACTIVE_ELEMENTS),
+              isElementNode(node) && safeMatches(node, CONTROL_ELEMENTS),
           )
         )
           return;
@@ -694,10 +695,22 @@ if (typeof window !== 'undefined') {
           (el) => safeGetShadowRoot(el) ?? closedRoots.get(el),
         );
         // The path omits closed-root nodes, so check the topmost hit as well.
-        if (elements[0] && safeClosest(elements[0], INTERACTIVE_ELEMENTS))
-          return;
+        if (elements[0] && safeClosest(elements[0], CONTROL_ELEMENTS)) return;
 
         const hidden = findHiddenVideo(elements, e.clientX, e.clientY);
+        // Lightbox players are dialogs. A dialog yields only to its own media:
+        // unmasking over page media behind a modal would break its buttons.
+        const dialog =
+          (path.find(
+            (node) =>
+              isElementNode(node) && safeMatches(node, '[role="dialog"]'),
+          ) as Element | undefined) ??
+          (elements[0] && safeClosest(elements[0], '[role="dialog"]'));
+        if (dialog) {
+          const media = hidden ?? findUnderlyingMedia(elements);
+          if (!media || !safeContains(dialog, media)) return;
+        }
+
         if (hidden) {
           applyUnmaskOverlay(hidden, unmaskTimers, 'auto');
           return;
@@ -732,14 +745,14 @@ if (typeof window !== 'undefined') {
         },
         true,
       );
-      document.addEventListener(
-        'mousedown',
-        (e) => {
-          // Control-click is the other macOS secondary click.
-          if (e.button === 2 || (e.button === 0 && e.ctrlKey)) unmaskMedia(e);
-        },
-        true,
-      );
+      // pointerdown too: a page that cancels it suppresses mousedown. On window,
+      // so a page listener cannot stop the event before it gets here.
+      const unmaskOnSecondaryDown = (e: MouseEvent) => {
+        // Control-click is the other macOS secondary click.
+        if (e.button === 2 || (e.button === 0 && e.ctrlKey)) unmaskMedia(e);
+      };
+      window.addEventListener('pointerdown', unmaskOnSecondaryDown, true);
+      window.addEventListener('mousedown', unmaskOnSecondaryDown, true);
     } catch {
       // Suppress errors attaching contextmenu listener
     }

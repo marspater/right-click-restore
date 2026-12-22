@@ -10,11 +10,13 @@ import {
   safeClosest,
   safeElementsFromPoint,
   safeGetParentElement,
+  safeGetShadowRoot,
   safeGetStyle,
   safeGetTagName,
   safeGetTextContent,
   safeHasAttributes,
   safeMatches,
+  safeQuerySelectorAll,
   safeRemoveClass,
 } from '../shared/dom';
 import {
@@ -218,6 +220,46 @@ export function findShieldOverlays(
   if (!target) return [];
   const above = elements.slice(0, elements.indexOf(target));
   return media ? above : above.filter((el) => !hasText(el));
+}
+
+// elementsFromPoint stops at shadow hosts; list what is inside them first.
+function expandShadowHits(
+  hits: Element[],
+  x: number,
+  y: number,
+  rootOf: (el: Element) => ShadowRoot | null | undefined,
+  seen = new Set<Element>(),
+): Element[] {
+  const expanded: Element[] = [];
+  for (const el of hits) {
+    if (seen.has(el)) continue;
+    seen.add(el);
+    const root = rootOf(el);
+    if (root) {
+      const inner = safeElementsFromPoint(root, x, y);
+      expanded.push(...expandShadowHits(inner, x, y, rootOf, seen));
+    }
+    expanded.push(el);
+  }
+  return expanded;
+}
+
+// A video with pointer-events:none never shows up in a hit test, so look for it
+// inside the topmost element that does.
+function findHiddenVideo(
+  elements: Element[],
+  x: number,
+  y: number,
+): HTMLElement | undefined {
+  const top = elements[0];
+  if (!top) return undefined;
+  return safeQuerySelectorAll(top, 'video').find((video) => {
+    if (elements.includes(video)) return false;
+    const measure = getUnshadowedMethod(video, 'getBoundingClientRect');
+    if (!measure) return false;
+    const box = safeApply(measure, video, []) as DOMRect;
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  }) as HTMLElement | undefined;
 }
 
 const unmaskTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -573,9 +615,24 @@ if (typeof window !== 'undefined') {
     });
     setupPropertyTraps(isForceModeActive);
 
+    // Closed roots are only reachable from here; they never leave this scope.
+    const closedRoots = new WeakMap<Element, ShadowRoot>();
+    const origAttachShadow = Element.prototype.attachShadow;
+    if (origAttachShadow) {
+      Element.prototype.attachShadow = function (
+        this: Element,
+        init: ShadowRootInit,
+      ): ShadowRoot {
+        const root = safeApply(origAttachShadow, this, [init]) as ShadowRoot;
+        closedRoots.set(this, root);
+        return root;
+      };
+    }
+
     function applyUnmaskOverlay(
       el: HTMLElement,
       timers: WeakMap<HTMLElement, ReturnType<typeof setTimeout>>,
+      pointerEvents: 'none' | 'auto' = 'none',
     ) {
       if (timers.has(el)) return;
       const style = safeGetStyle(el);
@@ -583,8 +640,8 @@ if (typeof window !== 'undefined') {
       const prevPointerEvents = style.pointerEvents;
       const prevPriority = style.getPropertyPriority('pointer-events');
 
-      safeAddClass(el, 'rcr-unmasked-overlay');
-      style.setProperty('pointer-events', 'none', 'important');
+      if (pointerEvents === 'none') safeAddClass(el, 'rcr-unmasked-overlay');
+      style.setProperty('pointer-events', pointerEvents, 'important');
 
       const timer = setTimeout(() => {
         try {
@@ -616,15 +673,36 @@ if (typeof window !== 'undefined') {
         return;
       try {
         // Preserve buttons/editors, but allow transparent player surfaces to yield.
+        // The path, unlike e.target, reaches inside open shadow roots.
+        const composedPath = getUnshadowedMethod(e, 'composedPath');
+        const path = composedPath
+          ? (safeApply(composedPath, e, []) as unknown[])
+          : [e.target];
         if (
-          isElementNode(e.target) &&
-          safeClosest(e.target as Element, INTERACTIVE_ELEMENTS)
+          path.some(
+            (node) =>
+              isElementNode(node) && safeMatches(node, INTERACTIVE_ELEMENTS),
+          )
         )
           return;
         if (typeof document === 'undefined') return;
 
-        const elements = safeElementsFromPoint(document, e.clientX, e.clientY);
-        if (!elements || elements.length <= 1) return;
+        const elements = expandShadowHits(
+          safeElementsFromPoint(document, e.clientX, e.clientY),
+          e.clientX,
+          e.clientY,
+          (el) => safeGetShadowRoot(el) ?? closedRoots.get(el),
+        );
+        // The path omits closed-root nodes, so check the topmost hit as well.
+        if (elements[0] && safeClosest(elements[0], INTERACTIVE_ELEMENTS))
+          return;
+
+        const hidden = findHiddenVideo(elements, e.clientX, e.clientY);
+        if (hidden) {
+          applyUnmaskOverlay(hidden, unmaskTimers, 'auto');
+          return;
+        }
+        if (elements.length <= 1) return;
 
         for (const el of findShieldOverlays(elements)) {
           if (el instanceof HTMLElement) applyUnmaskOverlay(el, unmaskTimers);
@@ -657,7 +735,8 @@ if (typeof window !== 'undefined') {
       document.addEventListener(
         'mousedown',
         (e) => {
-          if (e.button === 2) unmaskMedia(e);
+          // Control-click is the other macOS secondary click.
+          if (e.button === 2 || (e.button === 0 && e.ctrlKey)) unmaskMedia(e);
         },
         true,
       );

@@ -325,11 +325,12 @@ test('bundled content script handles Force Unlock through its registered listene
   input.dispatchEvent(copyEvent);
   expect(copyEvent.defaultPrevented).toBe(true);
   cover.style.setProperty('pointer-events', 'auto', 'important');
+  let hits = [cover, video];
   Object.defineProperty(
     Object.getPrototypeOf(window.document),
     'elementsFromPoint',
     {
-      value: () => [cover, video],
+      value: () => hits,
     },
   );
   cover.dispatchEvent(
@@ -350,6 +351,74 @@ test('bundled content script handles Force Unlock through its registered listene
   await new Promise((resolve) => setTimeout(resolve, 1050));
   expect(cover.style.pointerEvents).toBe('auto');
   expect(cover.style.getPropertyPriority('pointer-events')).toBe('important');
+  // A player inside a web component: the document only hit-tests the host.
+  for (const mode of ['open', 'closed'] as const) {
+    const host = window.document.createElement('media-mosaic');
+    window.document.body.append(host);
+    const root = host.attachShadow({ mode });
+    root.innerHTML = '<div class="video-js"><video></video><div></div></div>';
+    const inner = root.querySelector('video') as unknown as typeof video;
+    const shield = root.querySelector('div div') as unknown as typeof cover;
+    Object.defineProperty(root, 'elementsFromPoint', {
+      value: () => [shield, inner, host],
+    });
+    hits = [host as unknown as typeof cover];
+    shield.dispatchEvent(
+      new window.MouseEvent('mousedown', {
+        bubbles: true,
+        composed: true,
+        button: 2,
+      }),
+    );
+    expect(shield.style.pointerEvents).toBe('none');
+  }
+  // A control in a closed root: the browser's path shows only the host.
+  const sealed = window.document.createElement('media-mosaic');
+  window.document.body.append(sealed);
+  const vault = sealed.attachShadow({ mode: 'closed' });
+  vault.innerHTML = '<video></video><button>Play</button>';
+  const play = vault.querySelector('button') as unknown as typeof button;
+  Object.defineProperty(vault, 'elementsFromPoint', {
+    value: () => [play, vault.querySelector('video'), sealed],
+  });
+  hits = [sealed as unknown as typeof cover];
+  sealed.dispatchEvent(
+    new window.MouseEvent('mousedown', { bubbles: true, button: 2 }),
+  );
+  expect(play.style.pointerEvents).toBe('');
+  // PhotoSwipe + video.js: the video is not hit-testable, the wrapper takes the click.
+  const mosaic = window.document.createElement('media-mosaic');
+  window.document.body.append(mosaic);
+  const tree = mosaic.attachShadow({ mode: 'open' });
+  tree.innerHTML =
+    '<div class="pswp__item" role="group"><div class="video-js" role="region"><video style="pointer-events: none"></video></div></div>';
+  const wrapper = tree.querySelector('.video-js') as unknown as typeof cover;
+  const film = tree.querySelector('video') as unknown as typeof video;
+  Object.defineProperty(Object.getPrototypeOf(film), 'getBoundingClientRect', {
+    value: () => ({ left: 0, right: 100, top: 0, bottom: 100 }),
+  });
+  Object.defineProperty(tree, 'elementsFromPoint', {
+    value: () => [wrapper, tree.querySelector('.pswp__item'), mosaic],
+  });
+  hits = [mosaic as unknown as typeof cover];
+  wrapper.addEventListener('contextmenu', (event) => event.preventDefault());
+  wrapper.dispatchEvent(
+    new window.MouseEvent('mousedown', {
+      bubbles: true,
+      composed: true,
+      button: 2,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
+  expect(film.style.pointerEvents).toBe('auto');
+  const filmEvent = new window.MouseEvent('contextmenu', {
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  film.dispatchEvent(filmEvent);
+  expect(filmEvent.defaultPrevented).toBe(false);
   await window.happyDOM.close();
 });
 

@@ -1,3 +1,12 @@
+# Verification — 2026-12-22 (persistent install)
+
+macOS 27.3.1, Xcode 27.3, Safari 27.3.1.
+
+- `ALLOW_UNSIGNED=1 ./build.sh`: Release build succeeds; no Swift or project warnings.
+- `scripts/install-macos.sh`: covered only with mocked system tools (`scripts/build-registration.test.ts`).
+- Signed `build.sh` with an Apple Development identity: succeeds; `codesign --verify --deep --strict` passes, the extension is embedded in `PlugIns`, no provisioning profile is embedded.
+- Not verified: installation into `/Applications`, and whether Safari 27.3 keeps the extension enabled across restarts. Apple documents that unsigned and temporary extensions do not persist and that signing needs a development certificate; it does not mention free Personal Team builds by name.
+
 # Verification — 2026-10-05
 
 Source: `mars/fix-media-unlock-icons`, based on `1197a5f`. At the initial fetch, HEAD and origin/main matched; no rebase was needed.

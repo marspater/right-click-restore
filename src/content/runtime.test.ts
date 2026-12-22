@@ -325,11 +325,12 @@ test('bundled content script handles Force Unlock through its registered listene
   input.dispatchEvent(copyEvent);
   expect(copyEvent.defaultPrevented).toBe(true);
   cover.style.setProperty('pointer-events', 'auto', 'important');
+  let hits = [cover, video];
   Object.defineProperty(
     Object.getPrototypeOf(window.document),
     'elementsFromPoint',
     {
-      value: () => [cover, video],
+      value: () => hits,
     },
   );
   cover.dispatchEvent(
@@ -350,5 +351,166 @@ test('bundled content script handles Force Unlock through its registered listene
   await new Promise((resolve) => setTimeout(resolve, 1050));
   expect(cover.style.pointerEvents).toBe('auto');
   expect(cover.style.getPropertyPriority('pointer-events')).toBe('important');
+  // A player inside a web component: the document only hit-tests the host.
+  for (const mode of ['open', 'closed'] as const) {
+    const host = window.document.createElement('media-mosaic');
+    window.document.body.append(host);
+    const root = host.attachShadow({ mode });
+    root.innerHTML = '<div class="video-js"><video></video><div></div></div>';
+    const inner = root.querySelector('video') as unknown as typeof video;
+    const shield = root.querySelector('div div') as unknown as typeof cover;
+    Object.defineProperty(root, 'elementsFromPoint', {
+      value: () => [shield, inner, host],
+    });
+    hits = [host as unknown as typeof cover];
+    shield.dispatchEvent(
+      new window.MouseEvent('mousedown', {
+        bubbles: true,
+        composed: true,
+        button: 2,
+      }),
+    );
+    expect(shield.style.pointerEvents).toBe('none');
+  }
+  // A control in a closed root: the browser's path shows only the host.
+  const sealed = window.document.createElement('media-mosaic');
+  window.document.body.append(sealed);
+  const vault = sealed.attachShadow({ mode: 'closed' });
+  vault.innerHTML = '<video></video><button>Play</button>';
+  const play = vault.querySelector('button') as unknown as typeof button;
+  Object.defineProperty(vault, 'elementsFromPoint', {
+    value: () => [play, vault.querySelector('video'), sealed],
+  });
+  hits = [sealed as unknown as typeof cover];
+  sealed.dispatchEvent(
+    new window.MouseEvent('mousedown', { bubbles: true, button: 2 }),
+  );
+  expect(play.style.pointerEvents).toBe('');
+  // PhotoSwipe + video.js: the video is not hit-testable, the wrapper takes the click.
+  const mosaic = window.document.createElement('media-mosaic');
+  window.document.body.append(mosaic);
+  const tree = mosaic.attachShadow({ mode: 'open' });
+  tree.innerHTML =
+    '<div class="pswp" role="dialog"><div class="pswp__item" role="group"><div class="video-js" role="region"><video style="pointer-events: none"></video></div></div></div>';
+  const wrapper = tree.querySelector('.video-js') as unknown as typeof cover;
+  const film = tree.querySelector('video') as unknown as typeof video;
+  Object.defineProperty(Object.getPrototypeOf(film), 'getBoundingClientRect', {
+    value: () => ({ left: 0, right: 100, top: 0, bottom: 100 }),
+  });
+  Object.defineProperty(tree, 'elementsFromPoint', {
+    value: () => [wrapper, tree.querySelector('.pswp__item'), mosaic],
+  });
+  hits = [mosaic as unknown as typeof cover];
+  wrapper.addEventListener('contextmenu', (event) => event.preventDefault());
+  wrapper.dispatchEvent(
+    new window.MouseEvent('pointerdown', {
+      bubbles: true,
+      composed: true,
+      button: 2,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
+  expect(film.style.pointerEvents).toBe('auto');
+  // A modal above page media must stay clickable.
+  const modal = window.document.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  modal.innerHTML = '<p>Delete this file?</p>';
+  window.document.body.append(modal);
+  const question = modal.querySelector('p') as unknown as typeof cover;
+  hits = [question, modal as unknown as typeof cover, video];
+  question.dispatchEvent(
+    new window.MouseEvent('mousedown', { bubbles: true, button: 2 }),
+  );
+  expect(modal.style.pointerEvents).toBe('');
+  const filmEvent = new window.MouseEvent('contextmenu', {
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  film.dispatchEvent(filmEvent);
+  expect(filmEvent.defaultPrevented).toBe(false);
   await window.happyDOM.close();
+});
+
+test('content script rereads stale settings and applies them to the existing page', async () => {
+  const result = await Bun.build({
+    entrypoints: ['src/content/index.ts'],
+    target: 'browser',
+    format: 'iife',
+  });
+  const window = new Window({ url: 'https://example.com/' });
+  const reads: ((value: unknown) => void)[] = [];
+  let changed: (changes: unknown, area: string) => void = () => {};
+  let listener: (
+    message: unknown,
+    sender: unknown,
+    reply: (response: unknown) => void,
+  ) => void = () => {};
+  const chrome = {
+    runtime: {
+      id: 'rcr-test',
+      onMessage: {
+        addListener: (callback: typeof listener) => {
+          listener = callback;
+        },
+      },
+    },
+    storage: {
+      local: {
+        get: (_keys: unknown, callback: (value: unknown) => void) =>
+          reads.push(callback),
+      },
+      onChanged: {
+        addListener: (callback: typeof changed) => {
+          changed = callback;
+        },
+      },
+    },
+  };
+  const scope: Record<string, unknown> = {
+    window,
+    document: window.document,
+    chrome,
+  };
+  for (const name of [
+    'CustomEvent',
+    'Event',
+    'MutationObserver',
+    'HTMLElement',
+    'Element',
+    'Node',
+    'Document',
+  ] as const) {
+    scope[name] = window[name];
+  }
+  try {
+    new Function(...Object.keys(scope), await result.outputs[0].text())(
+      ...Object.values(scope),
+    );
+    const send = (message: unknown) =>
+      listener(message, { id: 'rcr-test' }, () => {});
+    const style = () =>
+      window.document.getElementById('__rcr_selection_style__');
+
+    changed({ shieldEnabled: {} }, 'local');
+    reads[0]({ shieldEnabled: true });
+    expect(reads.length).toBe(2);
+    reads[1]({ shieldEnabled: false });
+    expect(style()).toBeNull();
+
+    window.document.body.innerHTML = '<p oncopy="return false">Text</p>';
+    send({ type: 'RCR_CONFIG_CHANGED', config: { restoreSelection: false } });
+    send({ type: 'RCR_FORCE_UNLOCK' });
+    expect(style()).not.toBeNull();
+
+    send({ type: 'RCR_CONFIG_CHANGED', config: { enabled: false } });
+    window.document.body.innerHTML = '<p oncopy="return false">Text</p>';
+    send({ type: 'RCR_CONFIG_CHANGED', config: { enabled: true } });
+    expect(window.document.querySelector('p')?.hasAttribute('oncopy')).toBe(
+      false,
+    );
+  } finally {
+    await window.happyDOM.close();
+  }
 });

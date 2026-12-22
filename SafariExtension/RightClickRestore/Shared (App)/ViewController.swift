@@ -191,9 +191,10 @@ struct ContentView: View {
     private func openSafariPreferences() {
         #if os(macOS)
         SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { error in
+            // Extension settings live in Safari, not System Settings, so just open Safari.
             if error != nil,
-               let url = URL(string: "x-apple.systempreferences:com.apple.Safari-Settings.extension.pref") ?? URL(string: "x-apple.systempreferences:com.apple.Safari.Extensions") {
-                NSWorkspace.shared.open(url)
+               let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") {
+                NSWorkspace.shared.openApplication(at: safari, configuration: NSWorkspace.OpenConfiguration())
             }
         }
         #elseif os(iOS)

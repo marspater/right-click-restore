@@ -14,7 +14,7 @@ A high-performance Safari Web Extension and native companion application for mac
 
 | Platform | Minimum Version | Tested & Verified | Design & HIG Target |
 | :--- | :--- | :--- | :--- |
-| **macOS** | macOS 12.0 (Monterey) | macOS 15 (Sequoia), macOS 27.2 (build verified) | **macOS 27 Liquid Glass HIG** (Continuous Sheen & Vibrancy) |
+| **macOS** | macOS 12.0 (Monterey) | macOS 15 (Sequoia), macOS 27.3 (build verified, Xcode 27.3) | **macOS 27 Liquid Glass HIG** (Continuous Sheen & Vibrancy) |
 | **iOS / iPadOS** | iOS 15.0+ | iOS 17, iOS 18 | Native Mobile Safari Web Extension Support |
 | **Architecture** | Universal | Apple Silicon (`arm64`), Intel (`x86_64`) | Optimized for Apple M-series chips |
 | **Safari** | Safari 15.0+ | Safari 17, Safari 18, Technology Preview | Manifest V3 (Main World & Isolated World) |
@@ -60,9 +60,28 @@ For a public release, distribute the signed and notarized `RightClickRestore.app
 4. Grant the extension website access when Safari asks for it.
 5. Open the extension from Safari's toolbar to configure global or per-site behavior.
 
-### Local development
+### Install on your own Mac (stays in Safari)
 
-Unsigned macOS Safari Web Extensions are supported for development/testing only.
+Safari drops temporary extensions on quit and resets **Allow unsigned extensions** every time it quits. A build signed with an Apple Development certificate needs neither. A free Apple Account can create the certificate without the paid Developer Program; that the extension then stays enabled across restarts is not yet proven. If the script reports the certificate as untrusted, add Apple's [WWDR G3 intermediate](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer) with `security add-certificates <file>`.
+
+One time, create the certificate: Xcode → Settings → Accounts → add your Apple Account → select it → **Manage Certificates…** → **+** → **Apple Development**.
+
+Then install, and run the same command again after every update:
+
+```bash
+bash scripts/install-macos.sh
+```
+
+The script signs, copies the app to `/Applications` and opens it. The first time, enable **RightClickRestore** in Safari → Settings → Extensions and allow website access. Remove any temporary copy of the extension you added earlier.
+
+Notes:
+- The certificate lasts one year. When it expires, create a new one and run the script again.
+- With several teams, pick one with `DEVELOPMENT_TEAM=TEAMID bash scripts/install-macos.sh`.
+- This build runs on your Mac only. To share it, use the Developer ID release below.
+
+### Local development without any Apple Account
+
+Unsigned builds are for testing only: Safari forgets them when it quits.
 
 ```bash
 ALLOW_UNSIGNED=1 ./build.sh

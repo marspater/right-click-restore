@@ -61,6 +61,7 @@
 		44B023D1303771BB001C20BE /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			dstPath = "";
+			dstSubfolderSpec = 13;
 			files = (
 				44B023AF303771BB001C20BE /* RightClickRestore Extension.appex in Embed Foundation Extensions */,
 			);
@@ -69,6 +70,7 @@
 		44B023D8303771BB001C20BE /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			dstPath = "";
+			dstSubfolderSpec = 13;
 			files = (
 				44B023B9303771BB001C20BE /* RightClickRestore Extension.appex in Embed Foundation Extensions */,
 			);
@@ -405,6 +407,7 @@
 /* Begin PBXShellScriptBuildPhase section */
 		C1DDB6497AE0E60D28FE6C56 /* Bun esbuild */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -423,6 +426,7 @@
 		};
 		FF05D1EF3FC49822EE67FD42 /* Bun esbuild */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);

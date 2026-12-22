@@ -520,7 +520,7 @@ export function safeCreateElement(doc: Document, tagName: string): HTMLElement {
 }
 
 export function safeElementsFromPoint(
-  doc: Document,
+  doc: DocumentOrShadowRoot,
   x: number,
   y: number,
 ): Element[] {

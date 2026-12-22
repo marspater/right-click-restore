@@ -150,3 +150,7 @@ describe('settings & domain matching', () => {
     expect(validated.enabled).toBe(DEFAULT_SETTINGS.enabled);
   });
 });
+
+test('normalizeHostname keeps underscored subdomains', () => {
+  expect(normalizeHostname('My_App.example.com')).toBe('my_app.example.com');
+});

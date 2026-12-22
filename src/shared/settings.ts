@@ -25,7 +25,8 @@ const MAX_CACHE_SIZE = 5000;
 const MAX_DOMAINS_COUNT = 500;
 const MAX_HOSTNAME_LENGTH = 253;
 
-const HOSTNAME_VALID_CHARS = /^[a-z0-9.-]+$/;
+// Underscores are not RFC 1123, but real subdomains use them.
+const HOSTNAME_VALID_CHARS = /^[a-z0-9._-]+$/;
 
 function stripProtocolAndPath(str: string): string {
   if (str.includes('://') || str.startsWith('//')) {

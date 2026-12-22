@@ -386,7 +386,8 @@ function trapHandlerProperty(
       return undefined;
     },
     set(val) {
-      if (isSuppressed(this)) return;
+      // null only removes a handler, which force mode must never block.
+      if (val !== null && isSuppressed(this)) return;
       try {
         if (originalSet) safeApply(originalSet, this, [val]);
       } catch {
@@ -436,25 +437,19 @@ if (typeof window !== 'undefined') {
     const channelName = `__rcr_bridge_${sessionNonce}`;
 
     const unlockPage = () => {
-      try {
-        window.oncontextmenu = null;
-        document.oncontextmenu = null;
-        if (document.documentElement)
-          document.documentElement.oncontextmenu = null;
-        if (document.body) document.body.oncontextmenu = null;
-        window.onselectstart = null;
-        document.onselectstart = null;
-        if (document.documentElement)
-          document.documentElement.onselectstart = null;
-        if (document.body) document.body.onselectstart = null;
-        window.ondragstart = null;
-        document.ondragstart = null;
-        window.oncopy = null;
-        document.oncopy = null;
-        if (document.documentElement) document.documentElement.oncopy = null;
-        if (document.body) document.body.oncopy = null;
-      } catch {
-        // Suppress errors clearing inline event handlers
+      for (const target of [
+        window,
+        document,
+        document.documentElement,
+        document.body,
+      ]) {
+        for (const prop of TRAPPED_HANDLER_PROPS) {
+          try {
+            if (target) Reflect.set(target, prop, null);
+          } catch {
+            // Suppress errors clearing inline event handlers
+          }
+        }
       }
     };
 

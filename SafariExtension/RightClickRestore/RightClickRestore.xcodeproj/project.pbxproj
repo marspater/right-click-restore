@@ -405,6 +405,7 @@
 /* Begin PBXShellScriptBuildPhase section */
 		C1DDB6497AE0E60D28FE6C56 /* Bun esbuild */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -423,6 +424,7 @@
 		};
 		FF05D1EF3FC49822EE67FD42 /* Bun esbuild */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);

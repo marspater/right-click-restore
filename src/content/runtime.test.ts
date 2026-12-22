@@ -352,3 +352,85 @@ test('bundled content script handles Force Unlock through its registered listene
   expect(cover.style.getPropertyPriority('pointer-events')).toBe('important');
   await window.happyDOM.close();
 });
+
+test('content script rereads stale settings and applies them to the existing page', async () => {
+  const result = await Bun.build({
+    entrypoints: ['src/content/index.ts'],
+    target: 'browser',
+    format: 'iife',
+  });
+  const window = new Window({ url: 'https://example.com/' });
+  const reads: ((value: unknown) => void)[] = [];
+  let changed: (changes: unknown, area: string) => void = () => {};
+  let listener: (
+    message: unknown,
+    sender: unknown,
+    reply: (response: unknown) => void,
+  ) => void = () => {};
+  const chrome = {
+    runtime: {
+      id: 'rcr-test',
+      onMessage: {
+        addListener: (callback: typeof listener) => {
+          listener = callback;
+        },
+      },
+    },
+    storage: {
+      local: {
+        get: (_keys: unknown, callback: (value: unknown) => void) =>
+          reads.push(callback),
+      },
+      onChanged: {
+        addListener: (callback: typeof changed) => {
+          changed = callback;
+        },
+      },
+    },
+  };
+  const scope: Record<string, unknown> = {
+    window,
+    document: window.document,
+    chrome,
+  };
+  for (const name of [
+    'CustomEvent',
+    'Event',
+    'MutationObserver',
+    'HTMLElement',
+    'Element',
+    'Node',
+    'Document',
+  ] as const) {
+    scope[name] = window[name];
+  }
+  try {
+    new Function(...Object.keys(scope), await result.outputs[0].text())(
+      ...Object.values(scope),
+    );
+    const send = (message: unknown) =>
+      listener(message, { id: 'rcr-test' }, () => {});
+    const style = () =>
+      window.document.getElementById('__rcr_selection_style__');
+
+    changed({ shieldEnabled: {} }, 'local');
+    reads[0]({ shieldEnabled: true });
+    expect(reads.length).toBe(2);
+    reads[1]({ shieldEnabled: false });
+    expect(style()).toBeNull();
+
+    window.document.body.innerHTML = '<p oncopy="return false">Text</p>';
+    send({ type: 'RCR_CONFIG_CHANGED', config: { restoreSelection: false } });
+    send({ type: 'RCR_FORCE_UNLOCK' });
+    expect(style()).not.toBeNull();
+
+    send({ type: 'RCR_CONFIG_CHANGED', config: { enabled: false } });
+    window.document.body.innerHTML = '<p oncopy="return false">Text</p>';
+    send({ type: 'RCR_CONFIG_CHANGED', config: { enabled: true } });
+    expect(window.document.querySelector('p')?.hasAttribute('oncopy')).toBe(
+      false,
+    );
+  } finally {
+    await window.happyDOM.close();
+  }
+});

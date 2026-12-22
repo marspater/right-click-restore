@@ -590,3 +590,36 @@ test('findShieldOverlays yields shields but keeps text content clickable', async
   expect(yielded('caption', 'shield', 'v')).toEqual(['caption', 'shield']);
   expect(yielded('v', 'p')).toEqual([]);
 });
+
+test('force mode still lets a handler be removed', async () => {
+  const { setupPropertyTraps } = await import('./index');
+  const window = new Window();
+  const handlers = new WeakMap<object, unknown>();
+  const target = window.document.querySelector('body') as unknown as {
+    oncopy: unknown;
+  };
+  const elementProto = Object.getPrototypeOf(target);
+  Object.defineProperty(elementProto, 'oncopy', {
+    get() {
+      return handlers.get(this) ?? null;
+    },
+    set(value) {
+      handlers.set(this, value);
+    },
+    configurable: true,
+  });
+  Object.assign(globalThis, {
+    Window: window.Window,
+    Document: window.Document,
+    HTMLElement: window.HTMLElement,
+    HTMLBodyElement: window.HTMLBodyElement,
+    Node: window.Node,
+  });
+  let force = false;
+  setupPropertyTraps(() => force);
+
+  target.oncopy = () => false;
+  force = true;
+  target.oncopy = null;
+  expect(handlers.get(target)).toBeNull();
+});

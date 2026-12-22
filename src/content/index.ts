@@ -140,6 +140,7 @@ export function handleContentMessage(
   let unlockToastTimer: ReturnType<typeof setTimeout> | null = null;
   let unlockToastRemoveTimer: ReturnType<typeof setTimeout> | null = null;
   let configRequestInFlight = false;
+  let configReloadPending = false;
 
   // Internal diagnostics counters (lexical scope only, zero global window footprint)
   const diagnostics = {
@@ -344,11 +345,11 @@ export function handleContentMessage(
       // Dynamically apply selection styles without polluting root DOM dataset
       updateInjectedStyles();
       if (observer) startObserver();
-      if (currentSettings.enabled && currentSettings.unblurVideos) {
-        videoUnblur.scan(document);
-      } else {
+      if (!(currentSettings.enabled && currentSettings.unblurVideos)) {
         videoUnblur.restore();
       }
+      // Restrictions already in the DOM must go when a feature is switched on.
+      if (currentSettings.enabled) cleanDOMTree();
 
       // Secure cryptographic bridge notification
       notifyPageScript('UPDATE', currentSettings);
@@ -358,7 +359,11 @@ export function handleContentMessage(
   }
 
   function loadSettings() {
-    if (configRequestInFlight) return;
+    if (configRequestInFlight) {
+      // The pending read may predate this change, so read again afterwards.
+      configReloadPending = true;
+      return;
+    }
     configRequestInFlight = true;
 
     try {
@@ -367,6 +372,11 @@ export function handleContentMessage(
           ['rcr_settings', 'shieldEnabled'],
           (result) => {
             configRequestInFlight = false;
+            if (configReloadPending) {
+              configReloadPending = false;
+              loadSettings();
+              return;
+            }
             if (chrome.runtime?.lastError) {
               applySettings(DEFAULT_SETTINGS);
               return;
@@ -590,9 +600,6 @@ export function handleContentMessage(
     try {
       diagnostics.spaRouteChanges++;
       applySettings(currentSettings);
-      if (currentSettings.enabled) {
-        cleanDOMTree();
-      }
     } catch {
       // Suppress errors reapplying settings during SPA route transition
     }
@@ -622,6 +629,7 @@ export function handleContentMessage(
           restoreSelection: true,
           absoluteForce: true,
         };
+        updateInjectedStyles();
         notifyPageScript('UPDATE', currentSettings);
         notifyPageScript('UNLOCK');
       },

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -148,6 +148,115 @@ test('signed build performs deep codesign verification and spctl assessment', as
   expect(stdout).toContain(
     'spctl --assess --type execute --verbose=2 /build/app',
   );
+});
+
+test('development identity uses automatic signing and skips Gatekeeper', async () => {
+  const env = {
+    ALLOW_UNSIGNED: '0',
+    DEVELOPMENT_TEAM: 'TEAM123456',
+    CODE_SIGN_IDENTITY: 'Apple Development',
+  };
+  const signing = await runSigningArgs(env);
+  expect(signing.code).toBe(0);
+  expect(signing.stdout).toContain('CODE_SIGN_STYLE=Automatic');
+  expect(signing.stdout).not.toContain('CODE_SIGN_STYLE=Manual');
+  const verify = await runVerifyBlock(env);
+  expect(verify.code).toBe(0);
+  expect(verify.stdout).toContain('codesign --verify --deep');
+  expect(verify.stdout).not.toContain('spctl');
+});
+
+const EXECUTABLE_MODE = 0o755;
+const SHA1_HEX_LENGTH = 40;
+const FAKE_HASH = 'A'.repeat(SHA1_HEX_LENGTH);
+
+// Runs the real install script in a scratch checkout with every system tool mocked.
+async function runInstall(
+  identities: string,
+  env: Record<string, string> = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), 'rcr-install-'));
+  const bin = join(root, 'bin');
+  const dest = join(root, 'Applications');
+  await mkdir(bin);
+  await mkdir(dest);
+  const tool = async (path: string, body: string) => {
+    await Bun.write(path, `#!/bin/bash\n${body}\n`);
+    await chmod(path, EXECUTABLE_MODE);
+  };
+  await tool(
+    join(bin, 'security'),
+    `if [[ "$1" == find-identity ]]; then printf '%s\\n' "$IDENTITIES"; else
+printf 'SHA-1 hash: ${FAKE_HASH}\\n-----BEGIN CERTIFICATE-----\\nx\\n-----END CERTIFICATE-----\\n'; fi`,
+  );
+  await tool(
+    join(bin, 'openssl'),
+    'grep -q BEGIN && echo "    organizationalUnitName    = TEAM123456"',
+  );
+  await tool(join(bin, 'plutil'), 'echo app.id');
+  await tool(join(bin, 'ditto'), 'cp -R "$1" "$2"');
+  await Promise.all(
+    ['codesign', 'pluginkit', 'open', 'lsregister'].map((name) =>
+      tool(join(bin, name), `echo "${name} $*"`),
+    ),
+  );
+  await tool(
+    join(root, 'build.sh'),
+    'echo "build $DEVELOPMENT_TEAM $CODE_SIGN_IDENTITY"; mkdir -p "$(dirname "$0")/build/RightClickRestore.app"',
+  );
+  const script = await Bun.file('scripts/install-macos.sh').text();
+  await Bun.write(
+    join(root, 'scripts/install-macos.sh'),
+    // Matches the line 'LSREGISTER=/System/.../lsregister', not '"$LSREGISTER" -u'.
+    script.replace(/^LSREGISTER=.*$/m, 'LSREGISTER=lsregister'),
+  );
+  try {
+    const proc = Bun.spawn(['bash', join(root, 'scripts/install-macos.sh')], {
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`,
+        INSTALL_DIR: dest,
+        IDENTITIES: identities,
+        ...env,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [stdout, stderr] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const code = await proc.exited;
+    const installed = await stat(join(dest, 'RightClickRestore.app')).then(
+      () => true,
+      () => false,
+    );
+    return { code, stdout, stderr, installed };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const devIdentity = `  1) ${FAKE_HASH} "Apple Development: a@example.com (PERSON1234)"\n     1 valid identities found`;
+
+test('install derives the team from the certificate and installs', async () => {
+  const { code, stdout, installed } = await runInstall(devIdentity);
+  expect(code).toBe(0);
+  expect(stdout).toContain('build TEAM123456 Apple Development');
+  expect(stdout).toContain('lsregister -u');
+  expect(installed).toBe(true);
+});
+
+test('install without a usable identity explains the setup and builds nothing', async () => {
+  const runs = await Promise.all([
+    runInstall('     0 valid identities found'),
+    runInstall(devIdentity, { DEVELOPMENT_TEAM: 'OTHERTEAM1' }),
+  ]);
+  runs.map(({ code, stdout, stderr, installed }) => {
+    expect(code).not.toBe(0);
+    expect(stderr).toContain('Manage Certificates');
+    expect(stdout).not.toContain('build ');
+    return expect(installed).toBe(false);
+  });
 });
 
 test('build cleanup targets only the build copy and honors development registration', async () => {

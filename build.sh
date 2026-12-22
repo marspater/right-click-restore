@@ -19,11 +19,16 @@ else
   CODE_SIGN_IDENTITY="${CODE_SIGN_IDENTITY:-Developer ID Application}"
   SIGNING_ARGS=(
     DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM"
-    CODE_SIGN_STYLE=Manual
     CODE_SIGN_IDENTITY="$CODE_SIGN_IDENTITY"
     CODE_SIGNING_REQUIRED=YES
     CODE_SIGNING_ALLOWED=YES
   )
+  # Local install (scripts/install-macos.sh) lets Xcode manage development signing.
+  if [[ "$CODE_SIGN_IDENTITY" == "Apple Development"* ]]; then
+    SIGNING_ARGS+=(CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
+  else
+    SIGNING_ARGS+=(CODE_SIGN_STYLE=Manual)
+  fi
 fi
 
 rm -rf "$BUILD_DIR"
@@ -80,7 +85,10 @@ if [[ "${ALLOW_UNSIGNED:-0}" == "1" ]]; then
 else
   echo "🔏 Validating signed app bundle..."
   codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-  spctl --assess --type execute --verbose=2 "$APP_PATH"
+  # Gatekeeper rejects development-signed apps by design; they only run locally.
+  if [[ "${CODE_SIGN_IDENTITY:-}" != "Apple Development"* ]]; then
+    spctl --assess --type execute --verbose=2 "$APP_PATH"
+  fi
 fi
 
 codesign --verify --strict "$APPEX_PATH"
